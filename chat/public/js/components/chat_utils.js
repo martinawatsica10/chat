@@ -48,6 +48,73 @@ function is_image(filename) {
   return true;
 }
 
+/** Public URL for an image attachment message, or null. */
+function chat_image_url_from_content(content) {
+  if (content == null || typeof content !== 'string') {
+    return null;
+  }
+  if (!content.startsWith('/files/')) {
+    return null;
+  }
+  const n = content.lastIndexOf('/');
+  const file_name = content.substring(n + 1) || '';
+  if (!file_name || file_name === 'undefined') {
+    return null;
+  }
+  if (!is_image(file_name)) {
+    return null;
+  }
+  return content;
+}
+
+function update_desk_chat_toolbar_preview(url) {
+  const $anchor = $('.chat-toolbar-chat-anchor');
+  const $img = $('.chat-toolbar-preview-img');
+  const $fb = $('.chat-toolbar-icon-fallback');
+  if (!$anchor.length || !$img.length || !$fb.length) {
+    return;
+  }
+  if (url) {
+    $img.attr('src', url).removeAttr('hidden').show();
+    $fb.hide();
+    $anchor.addClass('has-preview');
+  } else {
+    $img.removeAttr('src').attr('hidden', true).hide();
+    $fb.show();
+    $anchor.removeClass('has-preview');
+  }
+}
+
+function refreshDeskChatToolbarPreviewFromMessages(messages_list) {
+  if (!messages_list?.length) {
+    update_desk_chat_toolbar_preview(null);
+    return;
+  }
+  for (let i = messages_list.length - 1; i >= 0; i--) {
+    const u = chat_image_url_from_content(messages_list[i]?.content);
+    if (u) {
+      update_desk_chat_toolbar_preview(u);
+      return;
+    }
+  }
+  update_desk_chat_toolbar_preview(null);
+}
+
+function refreshDeskChatToolbarPreviewFromChatList(chatListInstance) {
+  if (!chatListInstance?.chat_rooms?.length) {
+    update_desk_chat_toolbar_preview(null);
+    return;
+  }
+  for (const [, room] of chatListInstance.chat_rooms) {
+    const u = chat_image_url_from_content(room.profile?.last_message);
+    if (u) {
+      update_desk_chat_toolbar_preview(u);
+      return;
+    }
+  }
+  update_desk_chat_toolbar_preview(null);
+}
+
 async function get_rooms(email) {
   const res = await frappe.call({
     type: 'GET',
@@ -357,6 +424,10 @@ export {
   mark_message_read,
   set_typing,
   is_image,
+  chat_image_url_from_content,
+  update_desk_chat_toolbar_preview,
+  refreshDeskChatToolbarPreviewFromMessages,
+  refreshDeskChatToolbarPreviewFromChatList,
   create_private_room,
   set_user_settings,
   get_avatar_html,

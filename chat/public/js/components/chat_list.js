@@ -10,6 +10,9 @@ import {
   render_chat_navbar_badge,
   adjust_chat_notification_delta,
   get_time,
+  chat_image_url_from_content,
+  update_desk_chat_toolbar_preview,
+  refreshDeskChatToolbarPreviewFromChatList,
 } from './chat_utils';
 
 export default class ChatList {
@@ -122,6 +125,7 @@ export default class ChatList {
     });
     render_chat_navbar_badge(unread_total);
     this.$chat_list.append(this.$chat_rooms_container);
+    refreshDeskChatToolbarPreviewFromChatList(this);
   }
 
   filter_rooms(query) {
@@ -205,6 +209,7 @@ export default class ChatList {
   render() {
     this.$wrapper.html(this.$chat_list);
     this.setup_events();
+    refreshDeskChatToolbarPreviewFromChatList(this);
     if (!this._chat_notification_permission_asked) {
       this._chat_notification_permission_asked = true;
       request_chat_notification_permission();
@@ -252,6 +257,11 @@ export default class ChatList {
 
       chat_room_item[1].profile.last_room_activity = res.creation || new Date().toISOString();
       chat_room_item[1].set_last_message(preview || '', res.creation);
+
+      const imgUrl = chat_image_url_from_content(rawContent);
+      if (imgUrl) {
+        update_desk_chat_toolbar_preview(imgUrl);
+      }
 
       if (listVisible) {
         chat_room_item[1].set_as_unread();

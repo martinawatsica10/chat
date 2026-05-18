@@ -14,29 +14,8 @@ guest_title = app_title
 is_frappe_above_v13 = int(frappe_version.split('.')[0]) > 13
 
 
-def chat_app_access():
-	"""Show the Chat app tile on the desk home when chat is enabled for this user."""
-	import frappe
-
-	if frappe.session.user == "Guest":
-		return False
-	try:
-		from chat.utils import get_chat_settings
-
-		return bool(get_chat_settings().get("enable_chat"))
-	except Exception:
-		return True
-
-
-add_to_apps_screen = [
-	{
-		"name": "chat",
-		"logo": "/assets/frappe/images/frappe-favicon.svg",
-		"title": "Chat",
-		"route": "/app",
-		"has_permission": "chat.hooks.chat_app_access",
-	},
-]
+# Chat is opened from the desk sidebar next to notifications — not the app launcher grid.
+add_to_apps_screen = []
 
 # Includes in <head>
 # ------------------

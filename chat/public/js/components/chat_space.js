@@ -16,6 +16,10 @@ import {
   fetch_peer_last_seen,
   format_last_seen_label,
   format_group_last_activity_label,
+  chat_image_url_from_content,
+  refreshDeskChatToolbarPreviewFromMessages,
+  refreshDeskChatToolbarPreviewFromChatList,
+  update_desk_chat_toolbar_preview,
 } from './chat_utils';
 
 export default class ChatSpace {
@@ -323,6 +327,7 @@ export default class ChatSpace {
     this.make_messages_html(messages_list);
 
     this.$chat_space_container.html(this.message_html);
+    refreshDeskChatToolbarPreviewFromMessages(messages_list);
     if (this.$chat_actions?.length) {
       this.$chat_actions.before(this.$chat_space_container);
     } else {
@@ -570,6 +575,7 @@ export default class ChatSpace {
         me.teardown();
         me.chat_list.render_messages();
         me.chat_list.render();
+        refreshDeskChatToolbarPreviewFromChatList(me.chat_list);
       });
 
     $scope
@@ -775,6 +781,12 @@ export default class ChatSpace {
       $type_message.val('');
     }
     scroll_to_bottom(this.$chat_space_container);
+    {
+      const pu = chat_image_url_from_content(content);
+      if (pu) {
+        update_desk_chat_toolbar_preview(pu);
+      }
+    }
 
     try {
       const sent = await send_message(
@@ -849,6 +861,13 @@ export default class ChatSpace {
       this.make_message(res.content, time, chat_type, res.user, meta)
     );
     scroll_to_bottom(this.$chat_space_container);
+
+    {
+      const pu = chat_image_url_from_content(res.content);
+      if (pu) {
+        update_desk_chat_toolbar_preview(pu);
+      }
+    }
 
     if (res.name) {
       void update_message_receipt(
