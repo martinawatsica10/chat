@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from chat.utils import get_full_name
+from chat.utils import get_full_name, get_chat_settings_doc
 import ast
 from typing import List, Dict
 
@@ -33,7 +33,7 @@ def get(email: str) -> List[Dict]:
         if room['type'] == 'Guest':
             users = frappe.get_cached_doc("Chat Room", room['name']).users
             if not users:
-                users = frappe.get_cached_doc('Chat Settings').chat_operators
+                users = get_chat_settings_doc().chat_operators
             if email not in [u.user for u in users]:
                 continue
         room['is_read'] = 1 if room['is_read'] and email in room['is_read'] else 0

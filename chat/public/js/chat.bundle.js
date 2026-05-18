@@ -1,4 +1,11 @@
 // Desk and portal chat widget (ES module bundle for Frappe)
+//
+// Desk toolbar shortcut: `mount_desk_navbar_icon()` inserts markup next to the
+// notifications control. Frappe builds that strip from `sidebar.js`
+// (`standard-items-sections`, `navbar-search-bar`, `sidebar-notification`).
+// If a framework upgrade renames or restructures the desk shell, update
+// `findDeskChatMountTarget()` below, then run: `bench build --app chat`
+// (see README → Troubleshooting → Desk chat icon missing).
 
 import {
   ChatBubble,
@@ -8,6 +15,7 @@ import {
   get_settings,
   scroll_to_bottom,
 } from './components';
+import { setupDeskNotificationsFeed } from './desk_notifications_feed';
 frappe.provide('frappe.Chat');
 frappe.provide('frappe.Chat.settings');
 
@@ -15,6 +23,40 @@ frappe.provide('frappe.Chat.settings');
 frappe.Chat = class {
   constructor() {
     this.setup_app();
+  }
+
+  /** Same DOM pattern as Frappe sidebar buttons (see sidebar_item.html). */
+  getDeskChatToolbarHtml() {
+    const icon = frappe.utils.icon(
+      'small-message',
+      'sm',
+      '',
+      '',
+      'text-ink-gray-7 current-color',
+      true
+    );
+    const title = __('Show Chats');
+    const label = __('Chat');
+    return `
+<div class="sidebar-item-container chat-navbar-icon chat-toolbar-chat" title="${frappe.utils.escape_html(title)}">
+  <div class="standard-sidebar-item">
+    <a class="item-anchor chat-toolbar-chat-anchor" href="#" role="button" aria-label="${frappe.utils.escape_html(label)}">
+      <span class="sidebar-item-icon text-ink-gray-7">${icon}</span>
+      <span class="sidebar-item-label">${frappe.utils.escape_html(label)}</span>
+      <span class="sidebar-item-suffix"><span class="badge" id="chat-notification-count"></span></span>
+    </a>
+  </div>
+</div>`;
+  }
+
+  /** Legacy Bootstrap desk navbar (older Frappe). */
+  getLegacyNavbarLiHtml() {
+    return `
+        <li class='nav-item dropdown dropdown-notifications dropdown-mobile chat-navbar-icon' title="${__('Show Chats')}" >
+          ${frappe.utils.icon('small-message', 'md')}
+          <span class="badge" id="chat-notification-count"></span>
+        </li>
+    `;
   }
 
   /** Create all the required elements for chat widget */
@@ -41,20 +83,122 @@ frappe.Chat = class {
     this.chat_bubble = new ChatBubble(this);
     this.chat_bubble.render();
 
-    const navbar_icon_html = `
-        <li class='nav-item dropdown dropdown-notifications 
-          dropdown-mobile chat-navbar-icon' title="Show Chats" >
-          ${frappe.utils.icon('small-message', 'md')}
-          <span class="badge" id="chat-notification-count"></span>
-        </li>
-    `;
-
     if (this.is_desk === true) {
-      $('header.navbar > .container > .navbar-collapse > ul').prepend(
-        navbar_icon_html
-      );
+      frappe.Chat._instance_for_nav = this;
+      this._desk_toolbar_html = this.getDeskChatToolbarHtml();
+      this._legacy_navbar_html = this.getLegacyNavbarLiHtml();
+      this.wireDeskChatToolbar();
     }
     this.setup_events();
+  }
+
+  /**
+   * Element to insert our shortcut *before* (bell) or *after* (search).
+   * Kept in one place so Frappe desk DOM changes are easy to patch after upgrades.
+   */
+  findDeskChatMountTarget() {
+    const $beforeBell = $('.standard-items-sections .sidebar-notification');
+    if ($beforeBell.length) {
+      return { $el: $beforeBell.first(), mode: 'before' };
+    }
+    const $bodyBell = $('.body-sidebar .sidebar-notification');
+    if ($bodyBell.length) {
+      return { $el: $bodyBell.first(), mode: 'before' };
+    }
+    const $anyBell = $('.sidebar-notification');
+    if ($anyBell.length) {
+      return { $el: $anyBell.first(), mode: 'before' };
+    }
+
+    const $search = $('.standard-items-sections .navbar-search-bar').first();
+    if ($search.length) {
+      return { $el: $search, mode: 'after' };
+    }
+    const $searchLoose = $('.body-sidebar .navbar-search-bar, .navbar-search-bar').first();
+    if ($searchLoose.length) {
+      return { $el: $searchLoose, mode: 'after' };
+    }
+
+    // Order heuristic: Frappe appends Search then Notification under `.standard-items-sections`.
+    const $section = $('.standard-items-sections').first();
+    if ($section.length) {
+      const $kids = $section.children();
+      if ($kids.length >= 2) {
+        return { $el: $kids.eq($kids.length - 1), mode: 'before' };
+      }
+      if ($kids.length === 1) {
+        return { $el: $kids.first(), mode: 'before' };
+      }
+    }
+
+    return { $el: $(), mode: 'before' };
+  }
+
+  /**
+   * Insert next to the bell: standard items are created in sidebar.setup() → prepare(),
+   * which runs AFTER the sidebar_setup event, so we defer and retry.
+   */
+  mount_desk_navbar_icon() {
+    if ($('.chat-toolbar-chat').length) {
+      this.syncDeskBubbleVisibility();
+      return true;
+    }
+    if (!this._desk_toolbar_html) {
+      this.syncDeskBubbleVisibility();
+      return false;
+    }
+
+    const target = this.findDeskChatMountTarget();
+    if (target.$el.length) {
+      if (target.mode === 'after') {
+        target.$el.after(this._desk_toolbar_html);
+      } else {
+        target.$el.before(this._desk_toolbar_html);
+      }
+      this.syncDeskBubbleVisibility();
+      return true;
+    }
+
+    const $legacy = $('header.navbar > .container > .navbar-collapse > ul');
+    if ($legacy.length && this._legacy_navbar_html) {
+      $legacy.prepend(this._legacy_navbar_html);
+      this.syncDeskBubbleVisibility();
+      return true;
+    }
+
+    this.syncDeskBubbleVisibility();
+    return false;
+  }
+
+  /** On desk, hide floating bubble when toolbar shortcut exists; otherwise show it (“anywhere”). */
+  syncDeskBubbleVisibility() {
+    if (!this.is_desk || !this.chat_bubble?.$chat_bubble) return;
+    const hasToolbar =
+      $('.chat-toolbar-chat').length > 0 ||
+      $('header.navbar .chat-navbar-icon').length > 0;
+    this.chat_bubble.$chat_bubble
+      .find('.chat-bubble')
+      .toggleClass('d-none', hasToolbar);
+  }
+
+  wireDeskChatToolbar() {
+    const tryMount = () => {
+      if (!frappe.Chat._instance_for_nav) return;
+      frappe.Chat._instance_for_nav.mount_desk_navbar_icon();
+    };
+
+    tryMount();
+    [30, 120, 400, 1200, 2800].forEach((ms) => setTimeout(tryMount, ms));
+
+    if (!frappe.Chat._desk_wired) {
+      frappe.Chat._desk_wired = true;
+      $(document).on('app_ready', () => setTimeout(tryMount, 0));
+      $(document).on('sidebar_setup', () => setTimeout(tryMount, 0));
+      frappe.router.on(
+        'change',
+        frappe.utils.debounce(() => setTimeout(tryMount, 0), 120)
+      );
+    }
   }
 
   /** Load dependencies and fetch the settings */
@@ -77,7 +221,6 @@ frappe.Chat = class {
       frappe.Chat.settings.unread_count = 0;
 
       if (res.is_admin) {
-        // If the user is admin, render everthing
         this.chat_list = new ChatList({
           $wrapper: this.$chat_container,
           user: res.user,
@@ -86,7 +229,6 @@ frappe.Chat = class {
         });
         this.chat_list.render();
       } else if (res.is_verified) {
-        // If the token and ip address matches, directly render the chat space
         this.chat_space = new ChatSpace({
           $wrapper: this.$chat_container,
           profile: {
@@ -98,7 +240,6 @@ frappe.Chat = class {
           },
         });
       } else {
-        //Render the welcome screen if the user is not verified
         this.chat_welcome = new ChatWelcome({
           $wrapper: this.$chat_container,
           profile: {
@@ -114,7 +255,6 @@ frappe.Chat = class {
     }
   }
 
-  /** Shows the chat widget */
   show_chat_widget() {
     this.is_open = true;
     this.$chat_element.fadeIn(250);
@@ -123,7 +263,6 @@ frappe.Chat = class {
     }
   }
 
-  /** Hides the chat widget */
   hide_chat_widget() {
     this.is_open = false;
     this.$chat_element.fadeOut(300);
@@ -132,12 +271,15 @@ frappe.Chat = class {
   should_close(e) {
     const chat_app = $('.chat-app');
     const navbar = $('.navbar');
+    const sidebar = $('.body-sidebar-container, .body-sidebar, .chat-toolbar-chat');
     const modal = $('.modal');
     return (
       !chat_app.is(e.target) &&
       chat_app.has(e.target).length === 0 &&
       !navbar.is(e.target) &&
       navbar.has(e.target).length === 0 &&
+      !sidebar.is(e.target) &&
+      sidebar.has(e.target).length === 0 &&
       !modal.is(e.target) &&
       modal.has(e.target).length === 0
     );
@@ -145,7 +287,17 @@ frappe.Chat = class {
 
   setup_events() {
     const me = this;
-    $('.chat-navbar-icon').on('click', function () {
+    $(document).off('click.chat-navbar');
+    $(document).on('click.chat-navbar', '.chat-toolbar-chat-anchor', function (e) {
+      e.preventDefault();
+      me.chat_bubble.change_bubble();
+    });
+    $(document).on('click.chat-navbar', '.chat-navbar-icon:not(.chat-toolbar-chat) a', function (e) {
+      e.preventDefault();
+      me.chat_bubble.change_bubble();
+    });
+    $(document).on('click.chat-navbar', 'li.chat-navbar-icon', function (e) {
+      e.preventDefault();
       me.chat_bubble.change_bubble();
     });
 
@@ -159,4 +311,5 @@ frappe.Chat = class {
 
 $(function () {
   new frappe.Chat();
+  setupDeskNotificationsFeed();
 });

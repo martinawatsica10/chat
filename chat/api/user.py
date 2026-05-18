@@ -1,6 +1,7 @@
 import frappe
 from frappe import _
 from frappe.utils import validate_email_address
+from chat.utils import get_chat_settings_doc
 from typing import Tuple, Dict
 from functools import wraps
 
@@ -19,7 +20,7 @@ def validate_room_kwargs(function):
 
 
 def generate_guest_room(email: str, full_name: str, message: str) -> Tuple[str, str]:
-    chat_operators = frappe.get_cached_doc("Chat Settings").chat_operators or []
+    chat_operators = get_chat_settings_doc().chat_operators or []
     profile_doc = frappe.get_doc(
         {
             "doctype": "Chat Profile",

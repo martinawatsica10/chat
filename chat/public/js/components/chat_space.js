@@ -199,7 +199,9 @@ export default class ChatSpace {
               if (file_doc === null) {
                 reject(frappe.throw(__('File upload failed!')));
               }
-              me.handle_send_message(file_doc.file_url);
+              if (file_doc.file_url) {
+                me.handle_send_message(file_doc.file_url);
+              }
             } catch (error) {
               //pass
             }
@@ -319,6 +321,11 @@ export default class ChatSpace {
   }
 
   make_message(content, time, type, name) {
+    if (content == null) {
+      content = '';
+    } else if (typeof content !== 'string') {
+      content = String(content);
+    }
     const message_class =
       type === 'recipient' ? 'recipient-message' : 'sender-message';
     const $recipient_element = $(document.createElement('div')).addClass(
@@ -336,7 +343,7 @@ export default class ChatSpace {
     const file_name = content.substring(n + 1) || '';
     let $sanitized_content;
 
-    if (content.startsWith('/files/') && file_name !== '') {
+    if (content.startsWith('/files/') && file_name !== '' && file_name !== 'undefined') {
       let $url;
       if (is_image(file_name)) {
         $url = $(document.createElement('img'));

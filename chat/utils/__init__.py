@@ -70,12 +70,25 @@ def update_room(room, last_message=None, is_read=0, update_modified=True):
                         update_modified=update_modified)
 
 
+def get_chat_settings_doc():
+    """Load Chat Settings single; create with defaults if missing (avoids API 404)."""
+    try:
+        return frappe.get_cached_doc("Chat Settings")
+    except frappe.DoesNotExistError:
+        doc = frappe.new_doc("Chat Settings")
+        doc.enable_chat = 1
+        doc.insert(ignore_permissions=True)
+        frappe.db.commit()
+        frappe.clear_document_cache("Chat Settings", "Chat Settings")
+        return frappe.get_cached_doc("Chat Settings")
+
+
 def get_chat_settings():
     """Get the chat settings
     Returns:
         dict: Dictionary containing chat settings.
     """
-    chat_settings = frappe.get_cached_doc('Chat Settings')
+    chat_settings = get_chat_settings_doc()
     user_roles = frappe.get_roles()
 
     allowed_roles = [u.role for u in chat_settings.allowed_roles]

@@ -88,10 +88,9 @@ async function send_message(content, user, room, email) {
 
 async function get_settings(token) {
   const res = await frappe.call({
-    type: 'GET',
     method: 'chat.api.config.settings',
     args: {
-      token: token,
+      token: token || '',
     },
   });
   return await res.message;

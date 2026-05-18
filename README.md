@@ -58,3 +58,47 @@ End-to-end UI tests live under `cypress/` for use against a bench site with this
 ## License
 
 MIT — see `license.txt`.
+
+## Troubleshooting
+
+### `Module Frappe Chat not found` (migrate / uninstall)
+
+Older databases still store the Desk module name **Frappe Chat** while this app now uses **Chat**. That breaks controller import when Frappe deletes DocTypes.
+
+Run:
+
+```bash
+bench --site yoursite.com migrate
+```
+
+That applies the patch `rename_frappe_chat_module_to_chat`, which updates `tabDocType.module` and fixes `tabModule Def` using SQL (Frappe does not allow `rename_doc` on standard modules). Then retry **uninstall** or use the app normally.
+
+### Uninstall stopped halfway
+
+After a failed `bench uninstall-app chat`, run **`migrate`** as above, then:
+
+```bash
+bench --site yoursite.com uninstall-app chat
+```
+
+If `install-app` says *already installed* but the app is broken, fix the DB with **migrate** first; only as a last resort edit `sites/yoursite/site_config.json` (`installed_apps`) with the site stopped, then clean up orphaned rows via Desk support or SQL (advanced).
+
+### Desk chat icon missing after a Frappe upgrade
+
+The desk shortcut is injected by the bundled script `chat/public/js/chat.bundle.js`. It looks for Frappe’s top strip nodes (for example `.standard-items-sections`, `.sidebar-notification`, `.navbar-search-bar`) and inserts chat beside the notifications control. If the framework renames those classes or moves the markup, the icon can disappear until the selectors are updated.
+
+1. Open **`chat/public/js/chat.bundle.js`** and adjust **`findDeskChatMountTarget()`** so it resolves the correct element on your Frappe version (compare with `frappe/public/js/frappe/ui/sidebar/sidebar.js` and `sidebar.html` in the framework).
+2. Rebuild assets: **`bench build --app chat`**
+3. Hard-refresh the browser. If the toolbar still fails to mount, the **floating chat bubble** stays available on desk as a fallback (`syncDeskBubbleVisibility`).
+
+### Browser console noise (fonts, source maps, `/undefined`, preload)
+
+| Symptom | Cause | What we changed / what to do |
+|--------|--------|------------------------------|
+| **FontAwesome “glyf: Glyph bbox was incorrect”** (Firefox) | Font Awesome 4.7’s **woff2** has glyphs that strict validators adjust. Harmless but noisy. | In **Frappe**, `@font-face` now lists **woff before woff2** so most browsers use woff first. Rebuild not required for static CSS; hard-refresh. If you use a downloaded Frappe asset bundle, run **`bench build`** or sync `frappe/public/css/fonts/fontawesome/`. |
+| **`*.css.map` source map 404** | Bundles referenced external maps that were not always present under `sites/assets`. | **Frappe** esbuild now emits **inline** source maps for one-shot builds and **linked** maps only in **`yarn run watch`**. Run **`bench build`** (or `bench build --app frappe`) to regenerate. |
+| **GET `/undefined` 404** | `encodeURIComponent(undefined)` becomes the string `"undefined"`; links like notification rows with missing `document_name` became `/desk/.../undefined`. | **Frappe** `get_form_link` now returns **`#`** when doctype or name is missing. **Chat** `desk_notifications_feed.js` avoids calling it without a docname; **Chat** `chat_space.js` skips missing `file_url` and sanitizes message content. |
+| **Preload “not used within a few seconds”** | Desk preloads some assets that are not consumed immediately. | Informational only; safe to ignore unless you are tuning performance. |
+
+If you maintain a **fork** of Frappe without these patches, apply the same ideas in your fork or ignore the corresponding console lines.
+
