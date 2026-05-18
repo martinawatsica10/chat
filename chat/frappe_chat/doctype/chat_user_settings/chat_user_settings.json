@@ -39,7 +39,7 @@
  "links": [],
  "modified": "2021-11-01 18:23:42.691830",
  "modified_by": "Administrator",
- "module": "Frappe Chat",
+ "module": "Chat",
  "name": "Chat User Settings",
  "naming_rule": "By fieldname",
  "owner": "Administrator",

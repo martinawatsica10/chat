@@ -51,7 +51,7 @@
  "links": [],
  "modified": "2022-08-30 20:13:35.769719",
  "modified_by": "Administrator",
- "module": "Frappe Chat",
+ "module": "Chat",
  "name": "Chat Settings",
  "owner": "Administrator",
  "permissions": [

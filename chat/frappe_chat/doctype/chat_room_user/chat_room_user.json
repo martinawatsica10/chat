@@ -23,7 +23,7 @@
  "links": [],
  "modified": "2022-08-30 20:11:17.530642",
  "modified_by": "Administrator",
- "module": "Frappe Chat",
+ "module": "Chat",
  "name": "Chat Room User",
  "owner": "Administrator",
  "permissions": [],

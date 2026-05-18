@@ -1,84 +1,61 @@
-### Project Status
+# Chat
 
-This app is unmaintained. We recommend using [Raven](https://github.com/The-Commit-Company/raven) instead.
+Real-time messaging for [Frappe](https://frappeframework.com/) sites. The app adds rooms, direct messages, guest access from the website portal, and a desk sidebar experience backed by Socket.IO and REST APIs.
 
+## What it does
 
----
+- **Rooms** — Open, private, guest, and direct (1:1) rooms; members managed per room.
+- **Messages** — Send text and attachments; typing indicators and realtime updates.
+- **Guests** — Visitors on portal pages can start a conversation after filling a short profile form (see **Chat Settings** for operators).
+- **Desk** — Staff use the chat panel from the desk UI with the same room list and messaging surface.
+- **Settings** — **Chat Settings** controls operators, availability window, and related options. **Chat User Settings** stores per-user preferences (sounds, notifications).
 
-<br>
-<div align="center">
-<img width="150" alt="logotype" src=".github/images/logo.png">
-</div>
-<br>
+Core DocTypes include **Chat Room**, **Chat Message**, **Chat Profile** (guest identity), **Chat Settings**, and **Chat User Settings**.
 
-# Frappe Chat
+## Requirements
 
-![UI Tests](https://github.com/frappe/chat/actions/workflows/ui-tests.yml/badge.svg)
+- A [bench](https://github.com/frappe/bench) site with **Frappe** installed (the framework supplies the Python environment; this app does not declare extra PyPI packages).
+- **Socket.IO** enabled so realtime events work (standard bench configuration).
+- Assets built for your Frappe major version (see below).
 
-Modern Chat application for the Frappe ecosystem.
+The codebase detects Frappe v13 vs newer asset paths and loads the bundled `chat.bundle.js` / `chat.bundle.css` when appropriate.
 
-Supports Frappe version 13 and develop.
+## Install
 
-## Table of Contents
+From your bench directory, using your copy of this repository:
 
-- [Features](#features)
-- [Installation](#installation)
-- [Usage](#usage)
-- [License](#license)
+```bash
+# Replace URL with your Git remote if different
+bench get-app https://github.com/martinawatsica10/chat.git
+bench --site yoursite.com install-app chat
+bench build --app chat
+bench --site yoursite.com migrate
+```
 
-## Features
+For a local path instead of a remote:
 
-1. Intuitive and modern UI/UX
-2. REST architecture
-3. Very lightweight
-4. Mobile First
-5. Guest and Admin view
-6. Dark mode support
-7. All functionalities of a chat app
+```bash
+bench get-app /path/to/chat
+bench --site yoursite.com install-app chat
+bench build --app chat
+bench --site yoursite.com migrate
+```
 
-## Installation
+## Configure
 
-1. Get the app from the repository.
+1. Open **Chat Settings** in Desk and assign **Chat operators** (users who handle guest conversations).
+2. Set optional **start** and **end** times if chat should show as offline outside business hours.
+3. Ensure **System Settings** allows guest uploads if guests should send attachments (the app can toggle this programmatically when needed).
 
-   ```
-   bench get-app chat
-   ```
+## Use
 
-2. Install the app on your site.
-   ```
-   bench --site your-site.local install-app chat
-   ```
+- **Website**: Guests see the welcome flow, then the chat space for their room.
+- **Desk**: Authenticated users open chat from the desk shell (message entry point) and manage rooms like any other desk tool.
 
-## Usage
+## Tests
 
-1. On the portal pages, the guest will be prompted with this view.
-
-   ![Welcome View](.github/images/welcome-screen.png)
-
-2. The guest will have to fill a form and after that they will be prompted to the chatting space.
-
-   ![Form View](.github/images/guest-form-fill.gif)
-
-3. You can click the message icon on the navbar to open the chat admin view.
-
-   ![Guest View](.github/images/admin-view.gif)
-
-4. Click on any room and start chatting right away.
-
-   ![Admin Chat](.github/images/admin-chat.gif)
-
-5. Chat with any user on the site.
-
-   ![Direct Room](.github/images/direct-room.gif)
-
-6. Create any private room.
-
-   ![New Room](.github/images/new-room.gif)
-
-7. You can configure the required application settings in chat settings doctype.
-
-   ![Chat Settings](.github/images/chat-settings.png)
+End-to-end UI tests live under `cypress/` and target a bench site with this app installed (`cypress.json` / `.github/workflows` remain for CI reference).
 
 ## License
 
-MIT
+MIT — see `license.txt`.

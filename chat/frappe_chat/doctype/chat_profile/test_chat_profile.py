@@ -1,4 +1,4 @@
-# Copyright (c) 2021, codescientist703 and Contributors
+# Copyright (c) 2026, martinawatsica10
 # See license.txt
 
 # import frappe

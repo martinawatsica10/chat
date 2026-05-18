@@ -107,15 +107,6 @@ def get_chat_settings():
     return result
 
 
-def display_warning():
-    """Display deprecated warning message_item
-    """
-    message = 'The chat application in frappe is deprecated and will be removed in the future release. So please use this one only.'
-
-    frappe.publish_realtime(
-        event='msgprint', message=message)
-
-
 def allow_guest_to_upload():
     """Allow guest to upload files
     """

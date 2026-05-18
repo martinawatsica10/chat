@@ -1,5 +1,4 @@
-// frappe.Chat
-// Author - Nihal Mittal <nihal@erpnext.com>
+// Desk and portal chat widget (ES module bundle for Frappe)
 
 import {
   ChatBubble,

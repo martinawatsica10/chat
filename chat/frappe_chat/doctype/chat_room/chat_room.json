@@ -65,7 +65,7 @@
  "links": [],
  "modified": "2023-05-27 17:10:21.195844",
  "modified_by": "Administrator",
- "module": "Frappe Chat",
+ "module": "Chat",
  "name": "Chat Room",
  "naming_rule": "Expression (old style)",
  "owner": "Administrator",

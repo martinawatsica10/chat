@@ -50,7 +50,7 @@
  "links": [],
  "modified": "2023-05-27 17:10:40.131734",
  "modified_by": "Administrator",
- "module": "Frappe Chat",
+ "module": "Chat",
  "name": "Chat Profile",
  "name_case": "Title Case",
  "naming_rule": "By fieldname",

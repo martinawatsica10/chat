@@ -60,9 +60,7 @@ export default class ChatForm {
 			</div>
 		`;
     const footer_html = `
-      <a class='chat-footer' target='_blank' href='https://frappeframework.com/'>
-        ${__('⚡ Powered by Frappe')}
-      </a>
+      <span class='chat-footer' role='note'>${__('Chat')}</span>
     `;
     this.$chat_form.append(form_html + footer_html);
   }

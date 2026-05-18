@@ -45,9 +45,7 @@ export default class ChatWelcome {
 					id='start-conversation'>
 					${__('Start Conversation')}
 				</button>
-				<a class='chat-footer welcome-footer' target='_blank' href='https://frappeframework.com/'>
-					${__('⚡ Powered by Frappe')}
-				</a>
+				<span class='chat-footer welcome-footer' role='note'>${__('Chat')}</span>
 			</div>
 		`;
 
