@@ -101,6 +101,49 @@ describe('Admin View', () => {
     cy.login();
   });
 
+  it('create_private API rejects invalid Direct (too few participants)', () => {
+    cy.visit('/app');
+    cy.window().then(async (win) => {
+      let rejected = false;
+      try {
+        await win.frappe.call({
+          method: 'chat.api.room.create_private',
+          args: {
+            room_name: 'Direct Room',
+            users: [],
+            type: 'Direct',
+          },
+        });
+      } catch (_e) {
+        rejected = true;
+      }
+      expect(rejected).to.eq(true);
+    });
+  });
+
+  it('create_private API creates Group and room.get includes it', () => {
+    cy.visit('/app');
+    cy.window().then(async (win) => {
+      const label = `CypressGrp ${Date.now()}`;
+      const email =
+        win.frappe.boot?.user?.email || win.frappe.session?.user || 'Administrator';
+      await win.frappe.call({
+        method: 'chat.api.room.create_private',
+        args: {
+          room_name: label,
+          users: [win.frappe.session.user],
+          type: 'Group',
+        },
+      });
+      const res = await win.frappe.call({
+        method: 'chat.api.room.get',
+        args: { email },
+      });
+      const rooms = res.message || [];
+      expect(rooms.some((r) => r.room_name === label)).to.eq(true);
+    });
+  });
+
   it('Open chat list admin view', () => {
     cy.visit('/app');
     cy.get('.chat-navbar-icon').click();
@@ -115,7 +158,7 @@ describe('Admin View', () => {
       .first()
       .should('contain.text', 'Latest')
       .parent()
-      .find('.chat-latest')
+      .find('.chat-unread-badge')
       .should('be.visible');
   });
 
@@ -125,7 +168,7 @@ describe('Admin View', () => {
     cy.get('.chat-space').should('be.visible');
     cy.get('.chat-back-button').click({ force: true });
     cy.get('.chat-list').should('be.visible');
-    cy.get('.chat-list').find('.chat-latest').first().should('be.hidden');
+    cy.get('.chat-list').find('.chat-unread-badge').first().should('be.hidden');
   });
 
   it('Search for an user', () => {

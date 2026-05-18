@@ -98,6 +98,10 @@ export default class ChatForm {
         user_email: res.email,
         message: query_message,
         room_type: res.room_type,
+        members: res.members || '',
+        guest_email: res.guest_email || res.email,
+        caller_id: res.caller_id || '',
+        peer_last_seen: res.peer_last_seen || null,
       };
 
       const chat_space = new ChatSpace({
@@ -105,7 +109,15 @@ export default class ChatForm {
         profile: profile,
       });
     } catch (error) {
-      //pass
+      const msg =
+        error?.message ||
+        error?._server_messages ||
+        __('Something went wrong. Please try again.');
+      frappe.msgprint({
+        title: __('Could not start chat'),
+        message: typeof msg === 'string' ? msg : __('Please check your details and try again.'),
+        indicator: 'red',
+      });
     }
   }
 

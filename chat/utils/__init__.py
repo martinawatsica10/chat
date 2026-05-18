@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import has_common
+from frappe.utils import has_common, cint
 import datetime
 
 
@@ -37,6 +37,50 @@ def validate_token(token: str):
     return [True, guest_details]
 
 
+def room_read_markers(raw) -> set:
+    """Tokens stored on Chat Room `is_read` (comma-separated)."""
+    if not raw:
+        return set()
+    if not isinstance(raw, str):
+        raw = str(raw)
+    return {x.strip() for x in raw.split(",") if x.strip()}
+
+
+def user_has_marked_room_read(room_is_read_val, participant_email: str) -> bool:
+    """True if this participant has been recorded as having read the room.
+
+    Historically ``is_read`` stored ``frappe.session.user`` (e.g. Administrator) while
+    ``room.get`` compared the user's **email**, so rooms never appeared read.
+    """
+    markers = room_read_markers(room_is_read_val)
+    if not markers or not participant_email:
+        return False
+    em = participant_email.strip()
+    if em in markers:
+        return True
+    username = frappe.db.get_value("User", {"email": em}, "name")
+    if username and username in markers:
+        return True
+    return False
+
+
+def append_room_read_marker(existing: str, session_user: str) -> str:
+    """Append the current user's read token (prefer email) to ``is_read`` text."""
+    markers = [x.strip() for x in (existing or "").split(",") if x.strip()]
+    seen = set(markers)
+    if session_user == "Guest":
+        token = "Guest"
+    else:
+        token = frappe.db.get_value("User", session_user, "email")
+        if not token:
+            token = session_user
+    token = (token or "").strip()
+    if not token or token in seen:
+        return (existing or "") if existing else ""
+    markers.append(token)
+    return ", ".join(markers) + ", "
+
+
 def get_admin_name(user_key):
     """Get the admin name for specified user key"""
     full_name = frappe.db.get_value('User', user_key, 'full_name')
@@ -61,8 +105,7 @@ def update_room(room, last_message=None, is_read=0, update_modified=True):
     if is_read == 1:
         is_read_members = frappe.db.get_value(
             'Chat Room', room, 'is_read') or ''
-        is_read_members += f'{frappe.session.user}, '
-        new_values['is_read'] = is_read_members
+        new_values['is_read'] = append_room_read_marker(is_read_members, frappe.session.user)
     else:
         new_values['is_read'] = ''
 
@@ -93,17 +136,10 @@ def get_chat_settings():
 
     allowed_roles = [u.role for u in chat_settings.allowed_roles]
     allowed_roles.extend(['System Manager', 'Administrator'])
-    result = {
-        'enable_chat': False
-    }
 
-    if frappe.session.user == 'Guest':
-        result['enable_chat'] = True
-
-    if not chat_settings.enable_chat or not has_common(allowed_roles, user_roles):
-        return result
-
-    chat_settings.chat_operators = [co.user for co in chat_settings.chat_operators]
+    disabled = {'enable_chat': False}
+    if not cint(chat_settings.enable_chat):
+        return disabled
 
     if chat_settings.start_time and chat_settings.end_time:
         start_time = datetime.time.fromisoformat(chat_settings.start_time)
@@ -115,9 +151,13 @@ def get_chat_settings():
     else:
         chat_status = 'Online'
 
-    result['enable_chat'] = True
-    result['chat_status'] = chat_status
-    return result
+    if frappe.session.user == 'Guest':
+        return {'enable_chat': True, 'chat_status': chat_status}
+
+    if not has_common(allowed_roles, user_roles):
+        return disabled
+
+    return {'enable_chat': True, 'chat_status': chat_status}
 
 
 def allow_guest_to_upload():

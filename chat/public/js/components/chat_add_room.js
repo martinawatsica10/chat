@@ -12,6 +12,7 @@ export default class ChatAddRoom {
   }
 
   async setup() {
+    const me = this;
     this.add_room_dialog = new frappe.ui.Dialog({
       title: __('New Chat Room'),
       fields: [
@@ -56,15 +57,39 @@ export default class ChatAddRoom {
       action: {
         primary: {
           label: __('Create'),
-          onsubmit: (values) => {
-            let users = this.add_room_dialog.fields_dict.users.get_values();
-            let room_name = values.room_name;
-            if (values.type === 'Direct') {
+          onsubmit: async (values) => {
+            let users = [];
+            if (values.type === 'Group') {
+              users = this.add_room_dialog.fields_dict.users.get_values();
+              if (!users || users.length < 1) {
+                frappe.msgprint({
+                  title: __('Missing users'),
+                  message: __('Add at least one participant for a group chat.'),
+                  indicator: 'orange',
+                });
+                return;
+              }
+            } else {
+              if (!values.user) {
+                frappe.msgprint({
+                  title: __('Missing user'),
+                  message: __('Select a user for a direct chat.'),
+                  indicator: 'orange',
+                });
+                return;
+              }
               users = [values.user];
-              room_name = 'Direct Room';
             }
-            this.handle_room_creation(room_name, users, values.type);
-            this.add_room_dialog.hide();
+            const room_name =
+              values.type === 'Group' ? values.room_name : 'Direct Room';
+            const ok = await this.handle_room_creation(
+              room_name,
+              users,
+              values.type
+            );
+            if (ok) {
+              this.add_room_dialog.hide();
+            }
           },
         },
       },
@@ -79,8 +104,18 @@ export default class ChatAddRoom {
     try {
       await create_private_room(room_name, users, type);
       this.add_room_dialog.clear();
+      return true;
     } catch (error) {
-      //pass
+      const msg =
+        error?.message ||
+        error?.exc ||
+        __('Something went wrong. Please try again.');
+      frappe.msgprint({
+        title: __('Could not create chat'),
+        message: msg,
+        indicator: 'red',
+      });
+      return false;
     }
   }
 }

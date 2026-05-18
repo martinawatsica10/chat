@@ -14,6 +14,7 @@ import {
   ChatWelcome,
   get_settings,
   scroll_to_bottom,
+  touch_last_seen,
 } from './components';
 import { setupDeskNotificationsFeed } from './desk_notifications_feed';
 frappe.provide('frappe.Chat');
@@ -67,6 +68,8 @@ frappe.Chat = class {
     this.$chat_container.addClass('chat-container');
     $('body').append(this.$app_element);
     this.is_open = false;
+    this.user_email = '';
+    this._last_seen_timer = null;
 
     this.$chat_element = $(document.createElement('div'))
       .addClass('chat-element')
@@ -220,6 +223,8 @@ frappe.Chat = class {
       frappe.Chat.settings.user = res.user_settings;
       frappe.Chat.settings.unread_count = 0;
 
+      this.user_email = res.user_email || '';
+
       if (res.is_admin) {
         this.chat_list = new ChatList({
           $wrapper: this.$chat_container,
@@ -237,6 +242,12 @@ frappe.Chat = class {
             is_admin: res.is_admin,
             user: res.user,
             user_email: res.user_email,
+            room_type: res.room_type || 'Guest',
+            members: res.room_members || '',
+            guest_email: res.guest_email || res.user_email,
+            caller_id: res.caller_id || '',
+            peer_last_seen: res.peer_last_seen || null,
+            opposite_person_email: res.opposite_person_email || null,
           },
         });
       } else {
@@ -250,9 +261,36 @@ frappe.Chat = class {
         });
         this.chat_welcome.render();
       }
+      this._start_last_seen_heartbeat();
+      frappe.Chat._instance = this;
     } catch (error) {
       console.error(error);
+      if ('desk' in frappe && frappe.session && frappe.session.user !== 'Guest') {
+        frappe.show_alert(
+          {
+            message: __('Chat could not load. Try refreshing the page.'),
+            indicator: 'red',
+          },
+          7
+        );
+      }
     }
+  }
+
+  _start_last_seen_heartbeat() {
+    if (this._last_seen_timer) {
+      clearInterval(this._last_seen_timer);
+    }
+    this._last_seen_timer = setInterval(() => {
+      if (!this.is_open || !this.user_email) {
+        return;
+      }
+      if (this.chat_list) {
+        void touch_last_seen('', this.user_email);
+      } else if (this.chat_space?.profile?.room) {
+        void touch_last_seen(this.chat_space.profile.room, this.user_email);
+      }
+    }, 120000);
   }
 
   show_chat_widget() {
@@ -260,6 +298,13 @@ frappe.Chat = class {
     this.$chat_element.fadeIn(250);
     if (typeof this.chat_space !== 'undefined') {
       scroll_to_bottom(this.chat_space.$chat_space_container);
+    }
+    if (this.user_email) {
+      if (this.chat_space?.profile?.room) {
+        void touch_last_seen(this.chat_space.profile.room, this.user_email);
+      } else {
+        void touch_last_seen('', this.user_email);
+      }
     }
   }
 
@@ -306,6 +351,42 @@ frappe.Chat = class {
         me.chat_bubble.change_bubble();
       }
     });
+  }
+};
+
+/**
+ * Open the chat widget and navigate to a room (desk list) or refresh the guest thread.
+ * Used by desktop notification click handlers.
+ *
+ * @param {string} roomId — Chat Room name (e.g. CR.00001)
+ */
+frappe.Chat.open_room = function (roomId) {
+  if (!roomId) {
+    return;
+  }
+  const w = frappe.Chat._instance;
+  if (!w) {
+    return;
+  }
+  if (!w.is_open) {
+    w.chat_bubble?.change_bubble();
+  }
+  if (w.chat_list) {
+    const found = w.chat_list.chat_rooms.find((entry) => entry[0] === roomId);
+    if (found) {
+      void found[1].open_chat_space();
+      return;
+    }
+    void w.chat_list.fetch_and_setup_rooms().then(() => {
+      const again = w.chat_list.chat_rooms.find((entry) => entry[0] === roomId);
+      if (again) {
+        void again[1].open_chat_space();
+      }
+    });
+    return;
+  }
+  if (w.chat_space?.profile?.room === roomId) {
+    void w.chat_space.refresh_from_server();
   }
 };
 

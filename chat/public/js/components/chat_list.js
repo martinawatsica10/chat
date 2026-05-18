@@ -1,7 +1,16 @@
 import ChatRoom from './chat_room';
 import ChatAddRoom from './chat_add_room';
 import ChatUserSettings from './chat_user_settings';
-import { get_rooms, mark_message_read } from './chat_utils';
+import {
+  get_rooms,
+  mark_message_read,
+  play_chat_sound,
+  maybe_desktop_chat_notification,
+  request_chat_notification_permission,
+  render_chat_navbar_badge,
+  adjust_chat_notification_delta,
+  get_time,
+} from './chat_utils';
 
 export default class ChatList {
   constructor(opts) {
@@ -61,6 +70,9 @@ export default class ChatList {
     try {
       const res = await get_rooms(this.user_email);
       this.rooms = res;
+      if (this.$chat_rooms_container?.length) {
+        this.$chat_rooms_container.remove();
+      }
       this.setup_rooms();
       this.render_messages();
     } catch (error) {
@@ -76,7 +88,9 @@ export default class ChatList {
     this.$chat_rooms_container.addClass('chat-rooms-container');
     this.chat_rooms = [];
 
+    let unread_total = 0;
     this.rooms.forEach((element) => {
+      unread_total += parseInt(element.unread_count, 10) || 0;
       let profile = {
         user: this.user,
         user_email: this.user_email,
@@ -88,6 +102,12 @@ export default class ChatList {
         room_name: element.room_name,
         room_type: element.type,
         opposite_person_email: element.opposite_person_email,
+        members: element.members,
+        guest_email: element.guest_email,
+        unread_count: parseInt(element.unread_count, 10) || 0,
+        caller_id: element.caller_id || '',
+        peer_last_seen: element.peer_last_seen || null,
+        last_room_activity: element.modified || null,
       };
 
       this.chat_rooms.push([
@@ -100,21 +120,43 @@ export default class ChatList {
         }),
       ]);
     });
+    render_chat_navbar_badge(unread_total);
     this.$chat_list.append(this.$chat_rooms_container);
   }
 
-  fitler_rooms(query) {
-    for (const room of this.chat_rooms) {
+  filter_rooms(query) {
+    this.chat_rooms.forEach((room) => {
       const txt = room[1].profile.room_name.toLowerCase();
       if (txt.includes(query)) {
         room[1].$chat_room.show();
       } else {
         room[1].$chat_room.hide();
       }
-    }
+    });
+  }
+
+  /** @deprecated Use {@link filter_rooms} (typo alias). */
+  fitler_rooms(query) {
+    this.filter_rooms(query);
   }
 
   create_new_room(profile) {
+    if (typeof profile.unread_count === 'undefined') {
+      profile.unread_count = 0;
+    }
+    if (typeof profile.caller_id === 'undefined') {
+      profile.caller_id = '';
+    }
+    if (!profile.last_room_activity && profile.last_date) {
+      profile.last_room_activity = profile.last_date;
+    }
+    if (typeof profile.last_room_activity === 'undefined') {
+      profile.last_room_activity = null;
+    }
+    if (typeof profile.peer_last_seen === 'undefined') {
+      profile.peer_last_seen = null;
+    }
+    const add = parseInt(profile.unread_count, 10) || 0;
     this.chat_rooms.unshift([
       profile.room,
       new ChatRoom({
@@ -125,15 +167,18 @@ export default class ChatList {
       }),
     ]);
     this.chat_rooms[0][1].render('prepend');
+    if (add > 0) {
+      adjust_chat_notification_delta(add);
+    }
   }
 
   setup_events() {
     const me = this;
-    $('.chat-search-box').on('input', function (e) {
-      me.fitler_rooms($(this).val().toLowerCase());
+    this.$chat_list.off('.chatlist');
+    this.$chat_list.on('input.chatlist', '.chat-search-box', function () {
+      me.filter_rooms($(this).val().toLowerCase());
     });
-
-    $('.add-room').on('click', function (e) {
+    this.$chat_list.on('click.chatlist', '.add-room', function () {
       if (typeof me.chat_add_room_modal === 'undefined') {
         me.chat_add_room_modal = new ChatAddRoom({
           user: me.user,
@@ -142,8 +187,7 @@ export default class ChatList {
       }
       me.chat_add_room_modal.show();
     });
-
-    $('.user-settings').on('click', function (e) {
+    this.$chat_list.on('click.chatlist', '.user-settings', function () {
       if (typeof me.chat_user_settings === 'undefined') {
         me.chat_user_settings = new ChatUserSettings();
       }
@@ -161,6 +205,10 @@ export default class ChatList {
   render() {
     this.$wrapper.html(this.$chat_list);
     this.setup_events();
+    if (!this._chat_notification_permission_asked) {
+      this._chat_notification_permission_asked = true;
+      request_chat_notification_permission();
+    }
   }
 
   move_room_to_top(chat_room_item) {
@@ -173,7 +221,6 @@ export default class ChatList {
   setup_socketio() {
     const me = this;
     frappe.realtime.on('latest_chat_updates', function (res) {
-      //Find the room with the specified room id
       const chat_room_item = me.chat_rooms.find(
         (element) => element[0] === res.room
       );
@@ -182,36 +229,71 @@ export default class ChatList {
         return;
       }
 
+      const rawContent = res.content != null ? String(res.content) : '';
+      const listVisible = $('.chat-list').length > 0;
+      const spaceOpen = $('.chat-space').length > 0;
+      const active = frappe.Chat && frappe.Chat._active_chat_space;
+
       if (
         !$('.chat-element').is(':visible') &&
-        frappe.Chat.settings.user.enable_notifications === 1
+        frappe.Chat?.settings?.user?.enable_notifications === 1
       ) {
-        frappe.utils.play_sound('chat-notification');
+        play_chat_sound('chat-notification');
       }
 
-      const message =
-        res.content.length > 24
-          ? res.content.substring(0, 24) + '...'
-          : res.content;
+      const preview =
+        rawContent.length > 24 ? rawContent.substring(0, 24) + '...' : rawContent;
 
-      chat_room_item[1].set_last_message(message, res.creation);
+      maybe_desktop_chat_notification(
+        res.user || __('Chat'),
+        rawContent.length > 120 ? `${rawContent.substring(0, 120)}…` : rawContent,
+        { room: res.room }
+      );
 
-      if ($('.chat-list').length) {
+      chat_room_item[1].profile.last_room_activity = res.creation || new Date().toISOString();
+      chat_room_item[1].set_last_message(preview || '', res.creation);
+
+      if (listVisible) {
         chat_room_item[1].set_as_unread();
         chat_room_item[1].move_to_top();
         me.move_room_to_top(chat_room_item);
-      } else if ($('.chat-space').length) {
-        mark_message_read(res.room);
+        return;
+      }
+
+      if (
+        spaceOpen &&
+        active &&
+        active.profile &&
+        active.profile.room === res.room
+      ) {
+        active.receive_message(res, get_time(res.creation));
+        return;
+      }
+
+      if (spaceOpen) {
+        chat_room_item[1].set_as_unread();
+        chat_room_item[1].move_to_top();
+        me.move_room_to_top(chat_room_item);
       }
     });
 
     frappe.realtime.on('new_room_creation', function (res) {
       if (
         !$('.chat-element').is(':visible') &&
-        frappe.Chat.settings.user.enable_notifications === 1
+        frappe.Chat?.settings?.user?.enable_notifications === 1
       ) {
-        frappe.utils.play_sound('chat-notification');
+        play_chat_sound('chat-notification');
       }
+
+      maybe_desktop_chat_notification(
+        res.room_name || __('Chat'),
+        res.last_message
+          ? res.last_message.length > 120
+            ? `${res.last_message.substring(0, 120)}…`
+            : res.last_message
+          : __('New conversation'),
+        { room: res.room }
+      );
 
       res.user = me.user;
       res.is_admin = me.is_admin;
@@ -222,29 +304,43 @@ export default class ChatList {
     frappe.realtime.on('private_room_creation', function (res) {
       if (
         !$('.chat-element').is(':visible') &&
-        frappe.Chat.settings.user.enable_notifications === 1
+        frappe.Chat?.settings?.user?.enable_notifications === 1
       ) {
-        frappe.utils.play_sound('chat-notification');
+        play_chat_sound('chat-notification');
       }
 
-      if (res.members.includes(me.user_email)) {
-        if (res.room_type === 'Direct') {
-          res.room_name =
-            res.member_names[0]['email'] == me.user_email
-              ? res.member_names[1]['name']
-              : res.member_names[0]['name'];
-
-          res.opposite_person_email =
-            res.member_names[0]['email'] == me.user_email
-              ? res.member_names[1]['email']
-              : res.member_names[0]['email'];
-        }
-
-        res.user = me.user;
-        res.is_admin = me.is_admin;
-        res.user_email = me.user_email;
-        me.create_new_room(res);
+      const meEmail = (me.user_email || '').trim().toLowerCase();
+      const room_members = (res.members || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!room_members.some((e) => e.toLowerCase() === meEmail)) {
+        return;
       }
+
+      if (res.room_type === 'Direct') {
+        res.room_name =
+          res.member_names[0]['email'] == me.user_email
+            ? res.member_names[1]['name']
+            : res.member_names[0]['name'];
+
+        res.opposite_person_email =
+          res.member_names[0]['email'] == me.user_email
+            ? res.member_names[1]['email']
+            : res.member_names[0]['email'];
+      }
+
+      res.user = me.user;
+      res.is_admin = me.is_admin;
+      res.user_email = me.user_email;
+      maybe_desktop_chat_notification(
+        res.room_name || __('Chat'),
+        res.room_type === 'Direct'
+          ? __('New direct message')
+          : __('New group chat'),
+        { room: res.room }
+      );
+      me.create_new_room(res);
     });
   }
 }

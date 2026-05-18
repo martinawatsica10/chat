@@ -176,19 +176,45 @@ $height: 582px;
           font-weight: bold;
           display: flex;
           align-items: center;
+          flex-wrap: wrap;
+          gap: 0.35rem;
+          .chat-name-text {
+            min-width: 0;
+          }
+        }
+
+        .chat-unread-badge {
+          display: none;
+          min-width: 1.15rem;
+          height: 1.15rem;
+          padding: 0 0.35rem;
+          font-size: 0.65rem;
+          font-weight: 700;
+          line-height: 1.15rem;
+          text-align: center;
+          border-radius: 999px;
+          background: var(--blue-500);
+          color: var(--white);
+        }
+
+        .chat-caller-id {
+          display: flex;
+          align-items: center;
+          gap: 0.25rem;
+          font-size: $font-size-xs;
+          color: var(--text-muted);
+          margin-top: 2px;
+
+          .es-icon,
+          svg {
+            flex-shrink: 0;
+            opacity: 0.85;
+          }
         }
       }
 
       .chat-date {
         color: var(--text-muted);
-      }
-
-      .chat-latest {
-        width: 4px;
-        height: 4px;
-        margin-left: 5px;
-        background: var(--blue-500);
-        border-radius: 50%;
       }
     }
   }
@@ -220,9 +246,31 @@ $height: 582px;
       color: var(--text-color);
       font-weight: 600;
     }
+    .chat-header-caller-id {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: $font-size-xs;
+      color: var(--text-muted);
+      margin-top: 2px;
+      .es-icon,
+      svg {
+        flex-shrink: 0;
+        opacity: 0.85;
+      }
+    }
     .chat-profile-status {
       font-size: $font-size-xs;
       visibility: hidden;
+    }
+    .chat-profile-meta {
+      margin-top: 2px;
+      .chat-last-seen {
+        font-size: $font-size-xs;
+        color: var(--text-muted);
+        line-height: 1.3;
+        min-height: 1.15em;
+      }
     }
   }
   .online-circle {
@@ -232,6 +280,10 @@ $height: 582px;
     border-radius: 50%;
     margin-left: 3px;
     background: var(--green);
+    &.is-offline {
+      background: var(--gray-400);
+      opacity: 0.75;
+    }
   }
 }
 
@@ -280,6 +332,44 @@ $height: 582px;
     .message-time {
       font-size: $font-size-xs;
       color: var(--text-muted);
+    }
+
+    .message-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.35rem;
+      margin-top: 2px;
+      max-width: 78%;
+      align-self: flex-end;
+
+      .message-time {
+        line-height: 1;
+      }
+    }
+
+    .sender-message .message-meta-row {
+      justify-content: flex-start;
+      align-self: flex-start;
+      max-width: 78%;
+    }
+
+    .chat-delivery-status {
+      font-size: 0.7rem;
+      line-height: 1;
+      letter-spacing: -0.06em;
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .chat-delivery-sent,
+    .chat-delivery-delivered {
+      color: var(--text-muted);
+      opacity: 0.85;
+    }
+
+    .chat-delivery-read {
+      color: var(--blue-500);
     }
     .date-line {
       width: 100%;

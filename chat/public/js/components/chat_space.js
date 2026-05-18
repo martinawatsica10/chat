@@ -8,6 +8,14 @@ import {
   set_typing,
   is_image,
   get_avatar_html,
+  play_chat_sound,
+  update_message_receipt,
+  sync_message_read_state,
+  mark_message_read,
+  touch_last_seen,
+  fetch_peer_last_seen,
+  format_last_seen_label,
+  format_group_last_activity_label,
 } from './chat_utils';
 
 export default class ChatSpace {
@@ -16,16 +24,142 @@ export default class ChatSpace {
     this.$wrapper = opts.$wrapper;
     this.profile = opts.profile;
     this.file = null;
+    this.peer_emails = this.compute_peer_emails();
+    this._boundRoom = (res) => this.receive_message(res, get_time(res.creation));
+    this._boundTyping = (res) => this.get_typing_changes(res);
+    this._boundReceipt = (payload) => this.on_receipt_update(payload);
+    this._boundReceiptBulk = (payload) => this.on_receipt_bulk(payload);
     this.setup();
+  }
+
+  compute_peer_emails() {
+    const me = (this.profile.user_email || '').trim().toLowerCase();
+    const set = new Set();
+    for (const e of (this.profile.members || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)) {
+      if (!e.includes('@')) {
+        continue;
+      }
+      if (e.toLowerCase() !== me) {
+        set.add(e);
+      }
+    }
+    if (
+      this.profile.opposite_person_email &&
+      this.profile.opposite_person_email.toLowerCase() !== me
+    ) {
+      set.add(this.profile.opposite_person_email.trim());
+    }
+    if (this.profile.guest_email && this.profile.guest_email.toLowerCase() !== me) {
+      set.add(this.profile.guest_email.trim());
+    }
+    return [...set];
+  }
+
+  _norm_receipt_email(s) {
+    return (s || '').trim().toLowerCase();
+  }
+
+  /** @param {Record<string, string[]|undefined>|null|undefined} read_receipts */
+  delivery_state(read_receipts) {
+    const peers = this.peer_emails;
+    const r = read_receipts || { delivered: [], read: [] };
+    const delivered = r.delivered || [];
+    const read = r.read || [];
+    const readLc = read.map((x) => this._norm_receipt_email(x));
+    const deliveredLc = delivered.map((x) => this._norm_receipt_email(x));
+    if (!peers.length) {
+      return 'sent';
+    }
+    if (
+      peers.every((e) => readLc.includes(this._norm_receipt_email(e)))
+    ) {
+      return 'read';
+    }
+    if (
+      peers.every(
+        (e) =>
+          deliveredLc.includes(this._norm_receipt_email(e)) ||
+          readLc.includes(this._norm_receipt_email(e))
+      )
+    ) {
+      return 'delivered';
+    }
+    return 'sent';
+  }
+
+  receipt_status_html(read_receipts) {
+    const state = this.delivery_state(read_receipts);
+    const labels = {
+      sent: __('Sent'),
+      delivered: __('Delivered'),
+      read: __('Read'),
+    };
+    const ticks = state === 'sent' ? '✓' : '✓✓';
+    const title = labels[state] || '';
+    return `<span class="chat-delivery-status chat-delivery-${state}" title="${frappe.utils.escape_html(
+      title
+    )}" aria-label="${frappe.utils.escape_html(title)}">${ticks}</span>`;
+  }
+
+  apply_receipt_ui($row, read_receipts) {
+    const $st = $row.find('.chat-delivery-status');
+    if (!$st.length) {
+      return;
+    }
+    const state = this.delivery_state(read_receipts);
+    const labels = {
+      sent: __('Sent'),
+      delivered: __('Delivered'),
+      read: __('Read'),
+    };
+    $st.attr('class', `chat-delivery-status chat-delivery-${state}`);
+    $st.attr('title', labels[state] || '');
+    $st.attr('aria-label', labels[state] || '');
+    $st.html(state === 'sent' ? '✓' : '✓✓');
+  }
+
+  on_receipt_update(payload) {
+    if (!payload || !payload.name) {
+      return;
+    }
+    const $row = this.find_message_row(payload.name);
+    if ($row.length) {
+      this.apply_receipt_ui($row, payload.read_receipts);
+    }
+  }
+
+  on_receipt_bulk(payload) {
+    if (!payload?.updates?.length) {
+      return;
+    }
+    for (const u of payload.updates) {
+      this.on_receipt_update(u);
+    }
+  }
+
+  find_message_row(name) {
+    if (!name || !this.$chat_space_container?.length) {
+      return $();
+    }
+    return this.$chat_space_container.find('[data-message-name]').filter(function () {
+      return $(this).attr('data-message-name') === name;
+    });
   }
 
   setup() {
     this.$chat_space = $(document.createElement('div'));
     this.typing = false;
     this.$chat_space.addClass('chat-space');
+    this._pending_room_messages = [];
+    this._messages_ready = false;
+    this._poll_timer = null;
+    this._last_seen_label_text = '';
     this.setup_header();
-    this.fetch_and_setup_messages();
     this.setup_socketio();
+    void this.bootstrap_ui();
   }
 
   setup_header() {
@@ -34,6 +168,14 @@ export default class ChatSpace {
       this.profile.opposite_person_email,
       this.profile.room_name
     );
+    const caller = (this.profile.caller_id || '').trim();
+    const caller_block = caller
+      ? `<div class="chat-header-caller-id">${frappe.utils.icon(
+          'phone',
+          'xs',
+          'chat-header-caller-id__icon'
+        )}<span>${frappe.utils.escape_html(caller)}</span></div>`
+      : '';
     const header_html = `
 			<div class='chat-header'>
 				${
@@ -46,25 +188,93 @@ export default class ChatSpace {
 				${this.avatar_html}
 				<div class='chat-profile-info'>
 					<div class='chat-profile-name'>
-					${__(this.profile.room_name)}
+					${frappe.utils.escape_html(String(this.profile.room_name || ''))}
 					<div class='online-circle'></div>
 					</div>
-					<div class='chat-profile-status'>${__('Typing...')}</div>
+					${caller_block}
+					<div class="chat-profile-meta">
+						<div class='chat-profile-status'>${__('Typing...')}</div>
+						<div class='chat-last-seen'></div>
+					</div>
 				</div>
 			</div>
 		`;
     this.$chat_space.append(header_html);
+    this.$chat_space.find('.chat-profile-status').css('visibility', 'hidden');
   }
 
-  async fetch_and_setup_messages() {
+  _apply_peer_last_seen_label(iso) {
+    const $last = this.$chat_space.find('.chat-last-seen');
+    const $dot = this.$chat_space.find('.chat-profile-name .online-circle');
+    if (this.profile.room_type === 'Group') {
+      const act = this.profile.last_room_activity;
+      const label = format_group_last_activity_label(act);
+      this._last_seen_label_text = label;
+      $dot.removeClass('is-offline');
+      const typingVisible =
+        this.$chat_space.find('.chat-profile-status').css('visibility') === 'visible';
+      if (typingVisible) {
+        return;
+      }
+      if (!label) {
+        $last.hide().empty();
+        return;
+      }
+      $last.text(label).show();
+      return;
+    }
+    const label = format_last_seen_label(iso);
+    this._last_seen_label_text = label;
+    if (label === __('Online')) {
+      $dot.removeClass('is-offline');
+    } else {
+      $dot.addClass('is-offline');
+    }
+    const typingVisible =
+      this.$chat_space.find('.chat-profile-status').css('visibility') === 'visible';
+    if (typingVisible) {
+      return;
+    }
+    if (!label) {
+      $last.hide().empty();
+      return;
+    }
+    $last.text(label).show();
+  }
+
+  _restore_chat_subtitle_after_typing() {
+    const $last = this.$chat_space.find('.chat-last-seen');
+    if (!this._last_seen_label_text) {
+      $last.hide().empty();
+      return;
+    }
+    $last.text(this._last_seen_label_text).show();
+  }
+
+  async refresh_peer_last_seen_ui() {
+    this._apply_peer_last_seen_label(this.profile.peer_last_seen);
+    const fresh = await fetch_peer_last_seen(this.profile.room, this.profile.user_email);
+    if (fresh) {
+      this.profile.peer_last_seen = fresh;
+      this._apply_peer_last_seen_label(fresh);
+    }
+  }
+
+  async bootstrap_ui() {
     try {
-      const res = await get_messages(
-        this.profile.room,
-        this.profile.user_email
-      );
-      this.setup_messages(res);
-      this.setup_actions();
+      await this.load_messages_from_server();
+      if (!this.$chat_actions?.length) {
+        this.setup_actions();
+      }
+      this._messages_ready = true;
       this.render();
+      this._flush_pending_room_messages();
+      // Rare: first GET can race with DB commit right as the toast/socket fires.
+      setTimeout(() => {
+        void this.load_messages_from_server()
+          .then(() => this._flush_pending_room_messages())
+          .catch(() => {});
+      }, 320);
     } catch (error) {
       frappe.msgprint({
         title: __('Error'),
@@ -73,14 +283,104 @@ export default class ChatSpace {
     }
   }
 
+  async load_messages_from_server() {
+    const res = await get_messages(
+      this.profile.room,
+      this.profile.user_email
+    );
+    this.setup_messages(res);
+  }
+
+  async refresh_from_server() {
+    try {
+      await this.load_messages_from_server();
+      this._flush_pending_room_messages();
+      if (this.$chat_space_container?.length && this.$chat_space_container[0]) {
+        scroll_to_bottom(this.$chat_space_container);
+      }
+    } catch (e) {
+      // quiet — user can retry by closing and reopening
+    }
+  }
+
+  _flush_pending_room_messages() {
+    if (!this.$chat_space_container?.length) {
+      return;
+    }
+    const q = this._pending_room_messages.splice(0);
+    for (const item of q) {
+      this._append_incoming_message(item.res, item.time);
+    }
+  }
+
   setup_messages(messages_list) {
+    if (this.$chat_space_container?.length) {
+      this.$chat_space_container.remove();
+    }
     this.$chat_space_container = $(document.createElement('div'));
     this.$chat_space_container.addClass('chat-space-container');
 
     this.make_messages_html(messages_list);
 
     this.$chat_space_container.html(this.message_html);
-    this.$chat_space.append(this.$chat_space_container);
+    if (this.$chat_actions?.length) {
+      this.$chat_actions.before(this.$chat_space_container);
+    } else {
+      this.$chat_space.append(this.$chat_space_container);
+    }
+  }
+
+  /** When frappe.realtime disconnects (e.g. socket auth), poll until socket works again. */
+  start_message_poll() {
+    this.stop_message_poll();
+    this._poll_timer = setInterval(() => {
+      this.poll_new_messages();
+    }, 3500);
+  }
+
+  stop_message_poll() {
+    if (this._poll_timer) {
+      clearInterval(this._poll_timer);
+      this._poll_timer = null;
+    }
+  }
+
+  async poll_new_messages() {
+    if (!this.$chat_space_container?.length || !this.profile?.room) {
+      return;
+    }
+    if (frappe.realtime?.socket?.connected) {
+      return;
+    }
+    try {
+      const list = await get_messages(this.profile.room, this.profile.user_email);
+      if (!list?.length) {
+        return;
+      }
+      if (!this.prevMessage || !this.prevMessage.creation) {
+        this.prevMessage = list[list.length - 1];
+        return;
+      }
+      for (const m of list) {
+        if (this.prevMessage && m.creation <= this.prevMessage.creation) {
+          continue;
+        }
+        this.prevMessage = m;
+        this._append_incoming_message(m, get_time(m.creation));
+      }
+    } catch (e) {
+      // quiet; next tick retries
+    }
+  }
+
+  teardown() {
+    this.stop_message_poll();
+    this.destroy_socket_events();
+    this._pending_room_messages = [];
+    this._messages_ready = false;
+    if (frappe.Chat._active_chat_space === this) {
+      frappe.Chat._active_chat_space = null;
+    }
   }
 
   make_messages_html(messages_list) {
@@ -108,11 +408,17 @@ export default class ChatSpace {
           message_type = 'recipient';
         }
       }
+      const meta = {
+        name: element.name,
+        read_receipts: element.read_receipts,
+        sender_email: element.sender_email,
+      };
       this.message_html += this.make_message(
         element.content,
         get_time(element.creation),
         message_type,
-        element.sender
+        element.sender,
+        meta
       ).prop('outerHTML');
 
       this.prevMessage = element;
@@ -164,10 +470,24 @@ export default class ChatSpace {
   }
 
   async handle_upload_file(file) {
-    const dataurl = await frappe.dom.file_to_base64(file.file_obj);
-    file.dataurl = dataurl;
-    file.name = file.file_obj.name;
-    return this.upload_file(file);
+    const $input = this.$chat_space.find('#chat-file-uploader');
+    try {
+      const dataurl = await frappe.dom.file_to_base64(file.file_obj);
+      file.dataurl = dataurl;
+      file.name = file.file_obj.name;
+      await this.upload_file(file);
+    } catch (e) {
+      frappe.msgprint({
+        title: __('Error'),
+        message:
+          (typeof e === 'string' ? e : e?.message) ||
+          __('File upload failed. Please try again.'),
+      });
+    } finally {
+      if ($input.length) {
+        $input.val('');
+      }
+    }
   }
 
   upload_file(file) {
@@ -175,47 +495,47 @@ export default class ChatSpace {
     return new Promise((resolve, reject) => {
       let xhr = new XMLHttpRequest();
 
-      xhr.upload.addEventListener('load', () => {
-        resolve();
-      });
-
       xhr.addEventListener('error', () => {
-        reject(frappe.throw(__('Internal Server Error')));
+        reject(new Error(__('Network error')));
       });
       xhr.onreadystatechange = () => {
-        if (xhr.readyState == XMLHttpRequest.DONE) {
-          if (xhr.status === 200) {
-            let r = null;
-            let file_doc = null;
-            try {
-              r = JSON.parse(xhr.responseText);
-              if (r.message.doctype === 'File') {
-                file_doc = r.message;
-              }
-            } catch (e) {
-              r = xhr.responseText;
-            }
-            try {
-              if (file_doc === null) {
-                reject(frappe.throw(__('File upload failed!')));
-              }
-              if (file_doc.file_url) {
-                me.handle_send_message(file_doc.file_url);
-              }
-            } catch (error) {
-              //pass
-            }
-          } else {
-            try {
-              const error = JSON.parse(xhr.responseText);
-              const messages = JSON.parse(error._server_messages);
-              const errorObj = JSON.parse(messages[0]);
-              reject(frappe.throw(__(errorObj.message)));
-            } catch (e) {
-              // pass
-            }
-          }
+        if (xhr.readyState != XMLHttpRequest.DONE) {
+          return;
         }
+        if (xhr.status != 200) {
+          let msg = __('File upload failed.');
+          try {
+            const error = JSON.parse(xhr.responseText);
+            const raw = error._server_messages && JSON.parse(error._server_messages);
+            if (raw && raw[0]) {
+              const errorObj = JSON.parse(raw[0]);
+              if (errorObj.message) {
+                msg = __(errorObj.message);
+              }
+            }
+          } catch (e) {
+            /* keep generic */
+          }
+          reject(new Error(msg));
+          return;
+        }
+
+        let file_doc = null;
+        try {
+          const r = JSON.parse(xhr.responseText);
+          if (r.message && r.message.doctype == 'File') {
+            file_doc = r.message;
+          }
+        } catch (e) {
+          reject(new Error(__('Invalid server response')));
+          return;
+        }
+        if (!file_doc || !file_doc.file_url) {
+          reject(new Error(__('File upload failed.')));
+          return;
+        }
+        void me.handle_send_message(file_doc.file_url);
+        resolve();
       };
 
       xhr.open('POST', '/api/method/upload_file', true);
@@ -237,90 +557,115 @@ export default class ChatSpace {
   setup_events() {
     const me = this;
 
-    //Timeout function
     me.typing_timeout = () => {
       me.typing = false;
     };
 
-    $('.chat-back-button').on('click', function () {
-      me.chat_list.render_messages();
-      me.chat_list.render();
-    });
+    const $scope = this.$chat_space;
 
-    $('.open-attach-items').on('click', function () {
-      $('#chat-file-uploader').click();
-    });
+    $scope
+      .find('.chat-back-button')
+      .off('click.chatspace')
+      .on('click.chatspace', function () {
+        me.teardown();
+        me.chat_list.render_messages();
+        me.chat_list.render();
+      });
 
-    $('#chat-file-uploader').on('change', function () {
-      if (this.files.length > 0) {
-        me.file = {};
-        me.file.file_obj = this.files[0];
-        me.handle_upload_file(me.file);
-        me.file = null;
-      }
-    });
+    $scope
+      .find('.open-attach-items')
+      .off('click.chatspace')
+      .on('click.chatspace', function () {
+        $scope.find('#chat-file-uploader').click();
+      });
 
-    $('.message-send-button').on('click', function () {
-      me.handle_send_message();
-    });
-
-    $('.type-message').keydown(function (e) {
-      if (e.which === 13) {
-        me.handle_send_message();
-      } else {
-        //Set as typing
-        if (me.typing === false) {
-          me.typing = true;
-          set_typing(
-            me.profile.room,
-            me.profile.user_email,
-            me.typing,
-            !me.profile.is_admin
-          );
-          me.timeout = setTimeout(me.typing_timeout, 3000);
+    $scope
+      .find('#chat-file-uploader')
+      .off('change.chatspace')
+      .on('change.chatspace', function () {
+        if (this.files.length > 0) {
+          me.file = {};
+          me.file.file_obj = this.files[0];
+          me.handle_upload_file(me.file);
+          me.file = null;
         }
-      }
-    });
+      });
+
+    $scope
+      .find('.message-send-button')
+      .off('click.chatspace')
+      .on('click.chatspace', function () {
+        void me.handle_send_message();
+      });
+
+    $scope
+      .find('.type-message')
+      .off('keydown.chatspace')
+      .on('keydown.chatspace', function (e) {
+        if (e.which == 13) {
+          void me.handle_send_message();
+        } else {
+          if (me.typing === false) {
+            me.typing = true;
+            set_typing(
+              me.profile.room,
+              me.profile.user_email,
+              me.typing,
+              !me.profile.is_admin
+            );
+            me.timeout = setTimeout(me.typing_timeout, 3000);
+          }
+        }
+      });
   }
 
   setup_socketio() {
-    const me = this;
-
-    frappe.realtime.on(this.profile.room, function (res) {
-      me.receive_message(res, get_time(res.creation));
-    });
-
-    frappe.realtime.on(this.profile.room + ':typing', function (res) {
-      me.get_typing_changes(res);
-    });
+    const room = this.profile.room;
+    frappe.realtime.on(room, this._boundRoom);
+    frappe.realtime.on(`${room}:typing`, this._boundTyping);
+    frappe.realtime.on(`${room}:receipt`, this._boundReceipt);
+    frappe.realtime.on(`${room}:receipt_bulk`, this._boundReceiptBulk);
   }
 
   destroy_socket_events() {
-    frappe.realtime.off(this.profile.room);
-    frappe.realtime.off(this.profile.room + ':typing');
+    const room = this.profile.room;
+    frappe.realtime.off(room, this._boundRoom);
+    frappe.realtime.off(`${room}:typing`, this._boundTyping);
+    frappe.realtime.off(`${room}:receipt`, this._boundReceipt);
+    frappe.realtime.off(`${room}:receipt_bulk`, this._boundReceiptBulk);
   }
 
   get_typing_changes(res) {
     if (res.user != this.profile.user_email) {
+      const fromGuest =
+        res.is_guest === true || res.is_guest === 'true';
       if (
-        (this.profile.is_admin === true && res.is_guest === 'true') ||
+        (this.profile.is_admin === true && fromGuest) ||
         this.profile.is_admin === false ||
         this.profile.room_type === 'Group' ||
         this.profile.room_type === 'Direct'
       ) {
-        if (res.is_typing === 'false') {
-          $('.chat-profile-status').css('visibility', 'hidden');
+        const typingOff = res.is_typing === false || res.is_typing === 'false';
+        const $typing = this.$chat_space.find('.chat-profile-status');
+        const $last = this.$chat_space.find('.chat-last-seen');
+        if (typingOff) {
+          $typing.css('visibility', 'hidden');
+          this._restore_chat_subtitle_after_typing();
         } else {
-          $('.chat-profile-status').css('visibility', 'visible');
-          const timeout = setTimeout(() => {
-            $('.chat-profile-status').css('visibility', 'hidden');
+          $typing.css('visibility', 'visible');
+          $last.hide();
+        }
+        if (!typingOff) {
+          setTimeout(() => {
+            this.$chat_space.find('.chat-profile-status').css('visibility', 'hidden');
+            this._restore_chat_subtitle_after_typing();
           }, 3000);
         }
       }
     }
   }
 
-  make_message(content, time, type, name) {
+  make_message(content, time, type, name, meta = {}) {
     if (content == null) {
       content = '';
     } else if (typeof content !== 'string') {
@@ -331,6 +676,9 @@ export default class ChatSpace {
     const $recipient_element = $(document.createElement('div')).addClass(
       message_class
     );
+    if (meta.name) {
+      $recipient_element.attr('data-message-name', meta.name);
+    }
     const $message_element = $(document.createElement('div')).addClass(
       'message-bubble'
     );
@@ -371,13 +719,22 @@ export default class ChatSpace {
     }
     $message_element.append($sanitized_content);
     $recipient_element.append($message_element);
-    $recipient_element.append(`<div class='message-time'>${__(time)}</div>`);
+
+    const $meta_row = $(document.createElement('div')).addClass('message-meta-row');
+    $meta_row.append(
+      $(document.createElement('span')).addClass('message-time').text(__(time))
+    );
+    if (type === 'recipient') {
+      const rr = meta.read_receipts || { delivered: [], read: [] };
+      $meta_row.append(this.receipt_status_html(rr));
+    }
+    $recipient_element.append($meta_row);
 
     return $recipient_element;
   }
 
-  handle_send_message(attachment) {
-    const $type_message = $('.type-message');
+  async handle_send_message(attachment) {
+    const $type_message = this.$chat_space.find('.type-message');
     let content = null;
 
     if (attachment) {
@@ -386,7 +743,7 @@ export default class ChatSpace {
       content = $type_message.val();
     }
 
-    if (content.length === 0) {
+    if (!content || content.length === 0) {
       return;
     }
     this.typing = false;
@@ -398,25 +755,74 @@ export default class ChatSpace {
       this.profile.is_admin === true &&
       frappe.Chat.settings.user.enable_message_tone === 1
     ) {
-      frappe.utils.play_sound('chat-message-send');
+      play_chat_sound('chat-message-send');
     }
 
-    this.$chat_space_container.append(
-      this.make_message(content, get_time(), 'recipient', this.profile.user)
-    );
-    $type_message.val('');
-    scroll_to_bottom(this.$chat_space_container);
-    send_message(
+    const meta = {
+      name: null,
+      read_receipts: { delivered: [], read: [] },
+      sender_email: this.profile.user_email,
+    };
+    const $row = this.make_message(
       content,
+      get_time(),
+      'recipient',
       this.profile.user,
-      this.profile.room,
-      this.profile.user_email
+      meta
     );
+    this.$chat_space_container.append($row);
+    if (!attachment) {
+      $type_message.val('');
+    }
+    scroll_to_bottom(this.$chat_space_container);
+
+    try {
+      const sent = await send_message(
+        content,
+        this.profile.user,
+        this.profile.room,
+        this.profile.user_email
+      );
+      if (sent && sent.name) {
+        $row.attr('data-message-name', sent.name);
+        this.apply_receipt_ui($row, sent.read_receipts);
+      }
+      if (sent?.creation && this.profile.room_type === 'Group') {
+        this.profile.last_room_activity = sent.creation;
+        this._apply_peer_last_seen_label(null);
+      }
+    } catch (error) {
+      frappe.msgprint({
+        title: __('Error'),
+        message: __('Something went wrong. Please refresh and try again.'),
+      });
+      $row.remove();
+    }
   }
 
   receive_message(res, time) {
+    if (!res) {
+      return;
+    }
+    if (res.sender_email === this.profile.user_email) {
+      return;
+    }
+    if (!this.$chat_space_container?.length || !this._messages_ready) {
+      this._pending_room_messages.push({ res, time });
+      return;
+    }
+    if (res.name && this.find_message_row(res.name).length) {
+      return;
+    }
+    this._append_incoming_message(res, time);
+  }
+
+  _append_incoming_message(res, time) {
     let chat_type = 'sender';
     if (res.sender_email === this.profile.user_email) {
+      return;
+    }
+    if (res.name && this.find_message_row(res.name).length) {
       return;
     }
 
@@ -425,7 +831,7 @@ export default class ChatSpace {
       $('.chat-element').is(':visible') &&
       frappe.Chat.settings.user.enable_message_tone === 1
     ) {
-      frappe.utils.play_sound('chat-message-receive');
+      play_chat_sound('chat-message-receive');
     }
 
     if (this.profile.room_type === 'Guest') {
@@ -434,16 +840,51 @@ export default class ChatSpace {
       }
     }
 
+    const meta = {
+      name: res.name,
+      read_receipts: res.read_receipts,
+      sender_email: res.sender_email,
+    };
     this.$chat_space_container.append(
-      this.make_message(res.content, time, chat_type, res.user)
+      this.make_message(res.content, time, chat_type, res.user, meta)
     );
     scroll_to_bottom(this.$chat_space_container);
+
+    if (res.name) {
+      void update_message_receipt(
+        res.name,
+        this.profile.room,
+        this.profile.user_email,
+        'delivered'
+      );
+    }
+
+    if (res.creation && this.profile.room_type === 'Group') {
+      this.profile.last_room_activity = res.creation;
+      this._apply_peer_last_seen_label(null);
+    }
   }
 
   render() {
+    if (
+      frappe.Chat &&
+      frappe.Chat._active_chat_space &&
+      frappe.Chat._active_chat_space !== this
+    ) {
+      frappe.Chat._active_chat_space.teardown();
+    }
+    frappe.Chat._active_chat_space = this;
+
     this.$wrapper.html(this.$chat_space);
     this.setup_events();
 
-    scroll_to_bottom(this.$chat_space_container);
+    if (this.$chat_space_container?.length && this.$chat_space_container[0]) {
+      scroll_to_bottom(this.$chat_space_container);
+    }
+    this.start_message_poll();
+    void touch_last_seen(this.profile.room, this.profile.user_email);
+    void this.refresh_peer_last_seen_ui();
+    void mark_message_read(this.profile.room, this.profile.user_email);
+    void sync_message_read_state(this.profile.room, this.profile.user_email);
   }
 }

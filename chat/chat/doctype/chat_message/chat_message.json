@@ -8,7 +8,8 @@
   "sender",
   "sender_email",
   "room",
-  "content"
+  "content",
+  "read_receipts"
  ],
  "fields": [
   {
@@ -39,6 +40,14 @@
    "in_list_view": 1,
    "label": "Content",
    "reqd": 1
+  },
+  {
+   "default": "{}",
+   "fieldname": "read_receipts",
+   "fieldtype": "JSON",
+   "hidden": 1,
+   "label": "Read receipts",
+   "description": "Tracks delivered/read per member email: {\"delivered\":[],\"read\":[]}"
   }
  ],
  "index_web_pages_for_search": 1,
