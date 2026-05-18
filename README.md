@@ -42,6 +42,10 @@ bench build --app chat
 bench --site yoursite.com migrate
 ```
 
+## Releases
+
+Version **2.0.0** is the current line (`chat/__init__.py` → `__version__`). Changelog-style notes and GitHub releases: **[github.com/martinawatsica10/chat/releases](https://github.com/martinawatsica10/chat/releases)** (for example **[v2.0.0](https://github.com/martinawatsica10/chat/releases/tag/v2.0.0)**).
+
 ## Configure
 
 1. Open **Chat Settings** in Desk and assign **Chat operators** (users who handle guest conversations).
